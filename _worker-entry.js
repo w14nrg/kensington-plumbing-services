@@ -11,8 +11,9 @@ import { applyUniversalConversationContract } from "./conversation-contract.js";
 import { applyConversationRoute, prepareConversationRoute } from "./conversation-routing-v2.js";
 import { applyPlumbingFlowEngine } from "./plumbing-flow-engine.js";
 import { handleManualReservation } from "./manual-booking.js";
+import { applyContactGate, handleContact } from "./contact-gate.js";
 
-const RELEASE = "ken-chat-slot-routing-2026-08-02-v7";
+const RELEASE = "ken-chat-contact-gate-2026-12-09";
 
 // ---- Live Hub reporting (owner's private visitor app) ----
 // Background only: never changes, delays or blocks any response. Uses the private Cloudflare
@@ -244,6 +245,13 @@ async function handleGuardedKenRequest(request, env, context) {
   payload = applyPlumbingFlowEngine(payload, routeInfo.body);
   payload = applyUniversalConversationContract(payload, routeInfo.body);
   payload = await persistCorrectedEstimate(payload, env);
+  if (!smokeTest) {
+    try {
+      payload = await applyContactGate(payload, env, payload.sessionId || routeInfo.body?.sessionId || originalBody.sessionId || "");
+    } catch (error) {
+      console.error("Contact gate error", error);
+    }
+  }
 
   const headers = new Headers(response.headers);
   headers.set("content-type", "application/json; charset=UTF-8");
@@ -278,6 +286,7 @@ function healthResponse(env) {
     realUsersKeepAIRoute: true,
     smokeTestMode: true,
     paidBookingNotifications: Boolean(env.RESEND_API_KEY && env.OWNER_EMAIL),
+    contactGate: true,
   }), {
     status: 200,
     headers: {
@@ -326,6 +335,11 @@ export default {
 
     if (request.method === "GET" && url.pathname === "/api/health") {
       return healthResponse(env);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/ken-contact") {
+      const report = liveHubEnabled(env) ? (payload) => liveHubPost(env, payload) : null;
+      return addReleaseHeaders(await handleContact(request, env, context, { report }));
     }
 
     if (request.method === "POST" && url.pathname === "/api/manual-reservation") {

@@ -28,7 +28,7 @@ function typing(on){root.querySelector("[data-typing]")?.remove();if(on){const t
 async function api(path,opts={}){const r=await fetch(path,{...opts,headers:{"Content-Type":"application/json",...(opts.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(d.error||"Something went wrong.");e.data=d;throw e}return d}
 
 function clearEstimateForNewIssue(){
-  state.estimate=null;state.leadId=null;state.reservation=null;
+  state.estimate=null;state.contactPending=false;state.leadId=null;state.reservation=null;
   estimateBox.hidden=true;estimateBox.innerHTML="";progress(15);
   messages.querySelectorAll(".ken-booking-card").forEach(x=>x.remove());
 }
@@ -68,6 +68,30 @@ function renderEstimate(e){
   estimateBox.querySelector("[data-continue-booking]")?.addEventListener("click",showDetailsForm);
 }
 
+function contactCss(){if(document.getElementById("ken-contact-css"))return;const s=document.createElement("style");s.id="ken-contact-css";s.textContent=`.ken-contact-gate{display:grid;gap:8px;padding:12px;background:#fff8ef;border:1px solid #e2d4c3;border-radius:14px;margin:0}.ken-contact-gate strong{font-size:15px;color:#071f31}.ken-contact-gate p{margin:0;font-size:12.5px;line-height:1.4;color:#4c5b57}.ken-contact-gate input{display:block;width:100%;box-sizing:border-box;font-size:16px;padding:10px 12px;border:1px solid #cfd8d5;border-radius:10px;background:#fff;color:#102631}.ken-contact-gate input[aria-invalid=true]{border-color:#c0392b;background:#fff6f5}.ken-contact-err{color:#b0281a;font-size:12.5px;line-height:1.35}.ken-contact-err:empty{display:none}.ken-contact-gate .ken-action-btn{display:block!important;width:100%}.ken-contact-gate small{font-size:11px;color:#84938f}.ken-contact-gate small a{color:inherit}.ken-live-estimate.ken-contact-open{max-height:none!important;overflow:visible!important}`;document.head.appendChild(s)}
+function renderContactForm(){
+  contactCss();state.contactPending=true;save();progress(state.serverState?.confidenceScore||60);
+  estimateBox.hidden=false;estimateBox.classList.remove("ken-estimate-collapsed","diagnosis-estimate","budget-estimate");estimateBox.classList.add("ken-contact-open");
+  if(estimateBox.querySelector(".ken-contact-gate"))return;
+  estimateBox.innerHTML=`<form class="ken-contact-gate" novalidate><strong>Your estimate is ready</strong><p>Enter your name, phone number and postcode to see it. We only use these to contact you about this job.</p><input name="name" autocomplete="name" placeholder="Your name" maxlength="80" required><input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="Phone number" maxlength="20" required><input name="postcode" autocomplete="postal-code" autocapitalize="characters" placeholder="Postcode, e.g. W14 9JH" maxlength="10" required><div class="ken-contact-err" role="alert"></div><button class="ken-action-btn" type="submit">Show my estimate</button><small><a href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a></small></form>`;
+  estimateBox.querySelector(".ken-contact-gate").addEventListener("submit",submitContact);
+}
+async function submitContact(ev){
+  ev.preventDefault();const form=ev.currentTarget,btn=form.querySelector("button"),err=form.querySelector(".ken-contact-err");
+  const v=Object.fromEntries(new FormData(form).entries());
+  form.querySelectorAll("input").forEach(i=>i.removeAttribute("aria-invalid"));err.textContent="";btn.disabled=true;btn.textContent="Checking…";
+  try{
+    const d=await api("/api/ken-contact",{method:"POST",body:JSON.stringify({...v,sessionId:state.sessionId,page:location.pathname,conversation:state.conversation.slice(-12)})});
+    state.contact=d.contact;state.contactPending=false;save();estimateBox.classList.remove("ken-contact-open");
+    const first=String(d.contact?.name||"").split(" ")[0];
+    if(d.estimate){renderEstimate(d.estimate);add(`Thanks${first?" "+first:""}. Here’s your estimate. The exact fault, access and parts are confirmed on arrival.`,"bot")}
+    else{estimateBox.hidden=true;estimateBox.innerHTML="";add(`Thanks${first?" "+first:""}, your details are saved. Send me one more message about the job and I’ll show your estimate.`,"bot")}
+  }catch(e){
+    btn.disabled=false;btn.textContent="Show my estimate";
+    const errs=e.data?.errors||{};Object.keys(errs).forEach(k=>form.querySelector(`[name="${k}"]`)?.setAttribute("aria-invalid","true"));
+    err.textContent=Object.values(errs).join(" ")||e.message||"Please check your details and try again.";
+  }
+}
 async function send(text){
   const message=String(text||"").trim();if(!message)return;
   add(message,"user");setQuick([]);typing(true);
@@ -80,7 +104,8 @@ async function send(text){
     if(data.reply)add(data.reply,"bot");
     if(data.quickReplies)setQuick(data.quickReplies);
     if(data.estimate)renderEstimate(data.estimate);
-    else if(!data.topicLocked)progress(data.progress||20);
+    else if(data.contactRequired)renderContactForm();
+    else if(!data.topicLocked&&!state.contactPending)progress(data.progress||20);
     save();
   }catch(e){
     typing(false);add("I’m having trouble connecting right now. Please try again in a moment, or call 020 7371 3333.","bot");
@@ -91,10 +116,10 @@ function showDetailsForm(){
   if(messages.querySelector("[data-customer-details]"))return;
   add("Great. I’ll take your details first, then show you the available 3-hour appointment windows.","bot");
   html(`<div class="ken-booking-card">${bookingOffer()}<div class="ken-estimate-label">YOUR DETAILS</div><form class="ken-details-form" data-customer-details>
-  <input name="name" autocomplete="name" placeholder="Your name" required>
-  <input name="phone" autocomplete="tel" placeholder="Mobile number" required>
+  <input name="name" autocomplete="name" placeholder="Your name" value="${esc(state.contact?.name||"")}" required>
+  <input name="phone" autocomplete="tel" placeholder="Mobile number" value="${esc(state.contact?.phone||"")}" required>
   <textarea name="address" autocomplete="street-address" placeholder="Full address" required></textarea>
-  <input name="postcode" autocomplete="postal-code" placeholder="Postcode" required>
+  <input name="postcode" autocomplete="postal-code" placeholder="Postcode" value="${esc(state.contact?.postcode||"")}" required>
   <input name="email" type="email" autocomplete="email" placeholder="Email (optional)">
   <button class="ken-action-btn" type="submit">Show 3-hour appointments</button></form></div>`);
   messages.querySelector("[data-customer-details]")?.addEventListener("submit",saveDetails);
@@ -121,6 +146,7 @@ function boot(){
   if(state.conversation.length)state.conversation.forEach(m=>add(m.content,m.role==="user"?"user":"bot",false));
   else add("Hi — tell me what’s gone wrong in your own words. I’ll ask a couple of useful questions, build a live estimate where the job can be estimated responsibly, and help you book a plumber.","bot");
   if(state.estimate)renderEstimate(state.estimate);
+  else if(state.contactPending)renderContactForm();
   setQuick(["I have a leak","My toilet has a problem","I have a tap or shower problem","I have a radiator or heating problem","I have a blocked sink or drain"]);
   if(!state.estimate)progress(state.serverState?.confidenceScore||15);
 }

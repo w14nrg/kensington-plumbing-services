@@ -53,7 +53,7 @@ function progress(n){const v=Math.max(10,Math.min(100,Number(n)||10));widget.que
 function add(text,role="bot",persist=true){const row=document.createElement("div");row.className=`ken-row ${role}`;row.innerHTML=role==="bot"?`<div class="ken-bot-dot">K</div><div class="ken-bubble">${esc(text).replace(/\n/g,"<br>")}</div>`:`<div class="ken-bubble">${esc(text).replace(/\n/g,"<br>")}</div>`;messages.appendChild(row);messages.scrollTop=messages.scrollHeight;if(persist){state.conversation.push({role:role==="user"?"user":"assistant",content:text});state.conversation=state.conversation.slice(-30);save()}}
 function setQuick(items=[]){quick.innerHTML="";items.forEach(t=>{const b=document.createElement("button");b.type="button";b.textContent=t;b.onclick=()=>send(t);quick.appendChild(b)})}
 function typing(on){widget.querySelector("[data-typing]")?.remove();if(on){const t=document.createElement("div");t.className="ken-typing";t.dataset.typing="1";t.textContent="Thinking…";messages.appendChild(t);void 0}else void 0}
-function clearEstimateForNewIssue(){state.estimate=null;state.leadId=null;state.reservation=null;estimateBox.hidden=true;estimateBox.innerHTML="";progress(15);messages.querySelectorAll(".ken-booking-card").forEach(x=>x.remove())}
+function clearEstimateForNewIssue(){state.estimate=null;state.contactPending=false;state.leadId=null;state.reservation=null;estimateBox.hidden=true;estimateBox.innerHTML="";progress(15);messages.querySelectorAll(".ken-booking-card").forEach(x=>x.remove())}
 
 function bookingChoiceHtml(){
   return `<div class="ken-popup-offer"><span><del>£85</del><strong>£75</strong></span><p><b>Book online & save £10</b><small>First visit & diagnosis</small></p></div>
@@ -82,9 +82,33 @@ function renderEstimate(e,expand=false){
   });
   setEstimateCollapsed(!expand);
 }
+function contactCss(){if(document.getElementById("ken-contact-css"))return;const s=document.createElement("style");s.id="ken-contact-css";s.textContent=`.ken-contact-gate{display:grid;gap:8px;padding:12px;background:#fff8ef;border:1px solid #e2d4c3;border-radius:14px;margin:0}.ken-contact-gate strong{font-size:15px;color:#071f31}.ken-contact-gate p{margin:0;font-size:12.5px;line-height:1.4;color:#4c5b57}.ken-contact-gate input{display:block;width:100%;box-sizing:border-box;font-size:16px;padding:10px 12px;border:1px solid #cfd8d5;border-radius:10px;background:#fff;color:#102631}.ken-contact-gate input[aria-invalid=true]{border-color:#c0392b;background:#fff6f5}.ken-contact-err{color:#b0281a;font-size:12.5px;line-height:1.35}.ken-contact-err:empty{display:none}.ken-contact-gate .ken-action-btn{display:block!important;width:100%}.ken-contact-gate small{font-size:11px;color:#84938f}.ken-contact-gate small a{color:inherit}.ken-live-estimate.ken-contact-open{max-height:none!important;overflow:visible!important}`;document.head.appendChild(s)}
+function renderContactForm(){
+  contactCss();state.contactPending=true;save();progress(state.serverState?.confidenceScore||60);
+  estimateBox.hidden=false;estimateBox.classList.remove("ken-estimate-collapsed","diagnosis-estimate","budget-estimate");estimateBox.classList.add("ken-contact-open");
+  if(estimateBox.querySelector(".ken-contact-gate"))return;
+  estimateBox.innerHTML=`<form class="ken-contact-gate" novalidate><strong>Your estimate is ready</strong><p>Enter your name, phone number and postcode to see it. We only use these to contact you about this job.</p><input name="name" autocomplete="name" placeholder="Your name" maxlength="80" required><input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="Phone number" maxlength="20" required><input name="postcode" autocomplete="postal-code" autocapitalize="characters" placeholder="Postcode, e.g. W14 9JH" maxlength="10" required><div class="ken-contact-err" role="alert"></div><button class="ken-action-btn" type="submit">Show my estimate</button><small><a href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a></small></form>`;
+  estimateBox.querySelector(".ken-contact-gate").addEventListener("submit",submitContact);
+}
+async function submitContact(ev){
+  ev.preventDefault();const form=ev.currentTarget,btn=form.querySelector("button"),err=form.querySelector(".ken-contact-err");
+  const v=Object.fromEntries(new FormData(form).entries());
+  form.querySelectorAll("input").forEach(i=>i.removeAttribute("aria-invalid"));err.textContent="";btn.disabled=true;btn.textContent="Checking…";
+  try{
+    const d=await api("/api/ken-contact",{method:"POST",body:JSON.stringify({...v,sessionId:state.sessionId,page:location.pathname,conversation:state.conversation.slice(-12)})});
+    state.contact=d.contact;state.contactPending=false;save();estimateBox.classList.remove("ken-contact-open");
+    const first=String(d.contact?.name||"").split(" ")[0];
+    if(d.estimate){renderEstimate(d.estimate,true);add(`Thanks${first?" "+first:""}. Here’s your estimate. The exact fault, access and parts are confirmed on arrival.`,"bot")}
+    else{estimateBox.hidden=true;estimateBox.innerHTML="";add(`Thanks${first?" "+first:""}, your details are saved. Send me one more message about the job and I’ll show your estimate.`,"bot")}
+  }catch(e){
+    btn.disabled=false;btn.textContent="Show my estimate";
+    const errs=e.data?.errors||{};Object.keys(errs).forEach(k=>form.querySelector(`[name="${k}"]`)?.setAttribute("aria-invalid","true"));
+    err.textContent=Object.values(errs).join(" ")||e.message||"Please check your details and try again.";
+  }
+}
 function open(){panel.classList.add("open");widget.querySelector(".ken-greeting").classList.add("hide");setTimeout(()=>input.focus(),100)}
 function close(){panel.classList.remove("open")}
-async function send(text){const message=String(text||"").trim();if(!message)return;open();if(state.estimate)setEstimateCollapsed(true);add(message,"user");setQuick([]);typing(true);try{const data=await api("/api/ken",{method:"POST",body:JSON.stringify({sessionId:state.sessionId,message,history:state.conversation.slice(0,-1),state:state.serverState,page:location.pathname})});typing(false);if(data.resetIssue)clearEstimateForNewIssue();state.sessionId=data.sessionId||state.sessionId;state.serverState=data.state||state.serverState;if(data.reply)add(data.reply,"bot");if(data.quickReplies)setQuick(data.quickReplies);if(data.estimate)renderEstimate(data.estimate,Boolean(data.showEstimateNow));else if(!data.topicLocked)progress(data.progress||20);save()}catch(e){typing(false);add("I’m having trouble connecting right now. Please try again in a moment, or call 020 7371 3333.","bot")}}
+async function send(text){const message=String(text||"").trim();if(!message)return;open();if(state.estimate)setEstimateCollapsed(true);add(message,"user");setQuick([]);typing(true);try{const data=await api("/api/ken",{method:"POST",body:JSON.stringify({sessionId:state.sessionId,message,history:state.conversation.slice(0,-1),state:state.serverState,page:location.pathname})});typing(false);if(data.resetIssue)clearEstimateForNewIssue();state.sessionId=data.sessionId||state.sessionId;state.serverState=data.state||state.serverState;if(data.reply)add(data.reply,"bot");if(data.quickReplies)setQuick(data.quickReplies);if(data.estimate)renderEstimate(data.estimate,Boolean(data.showEstimateNow));else if(data.contactRequired)renderContactForm();else if(!data.topicLocked&&!state.contactPending)progress(data.progress||20);save()}catch(e){typing(false);add("I’m having trouble connecting right now. Please try again in a moment, or call 020 7371 3333.","bot")}}
 
 widget.querySelector(".ken-launcher").addEventListener("click",open);widget.querySelector(".ken-close").addEventListener("click",close);
 widget.querySelector(".ken-send").addEventListener("click",()=>{const t=input.value.trim();if(t){input.value="";send(t)}});input.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();widget.querySelector(".ken-send").click()}});
@@ -92,6 +116,6 @@ disclaimer.addEventListener("click",e=>{if(e.target===disclaimer||e.target.close
 
 if(state.conversation.length)state.conversation.forEach(m=>add(m.content,m.role==="user"?"user":"bot",false));
 else add("Hi — tell me what’s gone wrong with your plumbing. I’ll ask a couple of useful questions, build a live estimate where possible, and help you book in.","bot");
-if(state.estimate)renderEstimate(state.estimate,false);else progress(state.serverState?.confidenceScore||15);
+if(state.estimate)renderEstimate(state.estimate,false);else if(state.contactPending)renderContactForm();else progress(state.serverState?.confidenceScore||15);
 setQuick(["I have a leak","My toilet has a problem","I have a tap or shower problem","I have a radiator or heating problem","I have a blocked sink or drain"]);
 })();

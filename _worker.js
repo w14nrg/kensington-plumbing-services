@@ -1247,7 +1247,7 @@ async function serveAssetWithKen(request,env){
       html=html.replace(/<\/head>/i,'<link rel="stylesheet" href="/ken.css?v=ken-image-final"></head>');
     }
     if(!html.includes('src="/ken.js"')&&!html.includes("src='/ken.js'")){
-      html=html.replace(/<\/body>/i,'<script src="/ken.js?v=ken-image-final" defer></script></body>');
+      html=html.replace(/<\/body>/i,'<script src="/ken.js?v=ken-contact-gate-1" defer></script></body>');
     }
   }
 
